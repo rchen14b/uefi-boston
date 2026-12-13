@@ -1,0 +1,78 @@
+diff --git a/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c b/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
+index cd2a9e0..8c272d6 100644
+--- a/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
++++ b/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
+@@ -128,6 +128,64 @@ STATIC EFI_BLOCK_IO_PROTOCOL  mBlockIo = {
+   RamBlockFlush
+ };
+ 
++//
++// Android boot header v4: the bootloader loads the vendor_boot ramdisk (LZ4 legacy streams, magic 0x184C2102) and puts the
++// boot image's ramdisk, the UniXNU FAT payload, right after it (Motorola boston, Xiaomi dizi). Walk the LZ4 blocks and
++// return where a FAT boot sector follows, allowing a little padding; return Start unchanged when there is no such payload.
++//
++#define LZ4_LEGACY_MAGIC      0x184C2102U
++#define LZ4_LEGACY_MAX_BLOCK  0x00820000U   // LZ4_compressBound (8 MiB) rounded up
++#define PAYLOAD_SEARCH_BYTES  0x10000U
++
++STATIC
++BOOLEAN
++IsFatBootSector (
++  IN UINT64  Address,
++  IN UINT64  End
++  )
++{
++  CONST UINT8  *Sector = (CONST UINT8 *)(UINTN)Address;
++
++  if (Address + 512 > End) {
++    return FALSE;
++  }
++  return (Sector[0x1FE] == 0x55) && (Sector[0x1FF] == 0xAA) && ((Sector[0] == 0xEB) || (Sector[0] == 0xE9)) &&
++         ((CompareMem (Sector + 0x52, "FAT32   ", 8) == 0) || (CompareMem (Sector + 0x36, "FAT", 3) == 0));
++}
++
++STATIC
++UINT64
++SkipVendorRamdisk (
++  IN UINT64  Start,
++  IN UINT64  End
++  )
++{
++  UINT64  Cursor = Start;
++  UINT64  Probe;
++
++  while ((Cursor + 4 <= End) && (ReadUnaligned32 ((CONST UINT32 *)(UINTN)Cursor) == LZ4_LEGACY_MAGIC)) {
++    Cursor += 4;
++    while (Cursor + 4 <= End) {
++      UINT32  Block = ReadUnaligned32 ((CONST UINT32 *)(UINTN)Cursor);
++      if ((Block == LZ4_LEGACY_MAGIC) || (Block == 0) || (Block > LZ4_LEGACY_MAX_BLOCK) || (Cursor + 4 + Block > End)) {
++        break;
++      }
++      Cursor += 4 + Block;
++    }
++  }
++  if (Cursor == Start) {
++    return Start;
++  }
++  for (Probe = Cursor; (Probe < Cursor + PAYLOAD_SEARCH_BYTES) && (Probe + 512 <= End); Probe++) {
++    if (IsFatBootSector (Probe, End)) {
++      DEBUG ((DEBUG_WARN, "UNIXNURAMDISK: vendor ramdisk 0x%lx-0x%lx skipped, payload at 0x%lx\n", Start, Cursor, Probe));
++      return Probe;
++    }
++  }
++  DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: LZ4 vendor ramdisk ends at 0x%lx but no FAT payload follows\n", Cursor));
++  return Start;
++}
++
+ STATIC
+ VOID
+ PublishInitrd (
+@@ -166,6 +224,8 @@ PublishInitrd (
+     return;
+   }
+ 
++  Start = SkipVendorRamdisk (Start, End);
++
+   //
+   // The bootloader does not always end the initrd on a sector boundary: the
+   // nubia NX769J hands over an end address whose low bits are 0x430. Round the
