@@ -34,6 +34,9 @@
 !include NetraniPkg/NetraniPkg.dsc.inc
 
 [PcdsFixedAtBuild]
+  # Errors only on the screen: FrameBufferSerialPortLib draws every DEBUG line, and a DEBUG build prints 0x8007EE0F by default
+  # (SiliciumPkg.dsc.inc). Set to 0x8007EE0F again to see the firmware log during bring-up.
+  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x80000000
   #
   # DDR Memory
   #
@@ -96,4 +99,9 @@
   UniXNUPkg/Application/UniXNU/UniXNU.inf
   UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
   UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
-  DarwinBootPkg/Driver/DarwinBoot.inf
+  # Quiet handoff (as vegas26): no DARWINBOOT status lines, no hand-off text page, no green bands; the screen is blacked before
+  # the kernel draws. "-v" in the kernel's boot args brings them back for debugging.
+  DarwinBootPkg/Driver/DarwinBoot.inf {
+    <BuildOptions>
+      *_*_*_CC_FLAGS = -DDARWINBOOT_QUIET
+  }
